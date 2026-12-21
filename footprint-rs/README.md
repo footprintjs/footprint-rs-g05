@@ -1,0 +1,226 @@
+# FootPrint for Rust
+
+Build a flowchart from ordinary Rust functions. The compiler checks the values
+moving between stages. A run returns the final Rust value and a Foottrace record
+that can be replayed independently.
+
+This is a local, unpublished crate. The runtime uses the standard library,
+Serde and serde_json. JavaScript is used only in the optional comparison tests.
+
+See [verification results](PARITY.md) and [the 63-task review](../footprint-rust-parity/coverage.md).
+The published JS build is a reference for observable behavior. The Rust API
+uses owned values, borrowed data, closures, scoped workers and typed results.
+
+## Start with a typed chart
+
+```rust
+use footprint_rs::{Chart, Result};
+
+fn main() -> Result<()> {
+    let limit = 100;
+    let chart = Chart::<Vec<u32>>::new()
+        .then_projected("load", Ok, |xs| xs.len())
+        .fork(
+            ("count", |xs| Ok(xs.len())),
+            ("sum", |xs| Ok(xs.iter().copied().sum::<u32>())),
+        )
+        .then("mean", |(count, sum)| Ok(sum.checked_div(count as u32)))
+        .branch(
+            "route",
+            |mean| mean.is_some_and(|x| x > limit),
+            ("review", |_| Ok("review")),
+            ("accept", |_| Ok("accept")),
+        );
+
+    let result = chart.run(vec![90, 120, 150])?;
+    assert_eq!(result.output, "review");
+    assert_eq!(result.run.record.replay()?, result.run.state);
+    assert_eq!(result.run.state["load"], 3);
+    Ok(())
+}
+```
+
+The vector moves into the chart. Both branches borrow it concurrently and the
+join receives a `(usize, u32)` tuple in declaration order. The record contains the
+length, both results, the mean and the outcome. Its sibling commits can arrive
+in either order. The [inspection example](examples/inspection.rs) passes a borrowed
+1 MiB slice and returns an application enum. It needs no input clone or decoder.
+
+```sh
+cargo run --locked --example inspection
+```
+
+| Operation | Rust behavior |
+| --- | --- |
+| `then` | Consume the previous output and return a new type through `Result`. |
+| `then_projected` | Pass the native output along and save only a chosen representation. |
+| `fork` | Borrow one input in two scoped branches and join their different output types. |
+| `branch` | Choose one arm using a predicate. Both arms return the same type. |
+| `retry` | Borrow the input again on each attempt, with a deadline and attempt number. |
+| `repeat_until` | Move each result into the next pass until the predicate succeeds. |
+| `select_many` and `map_items` | Process selected branches or owned items on bounded scoped workers and return a vector in input order. |
+| `streaming` | Emit tokens and return a typed result. |
+| `pipe` and `subchart` | Compose charts in one record or give a child its own record. |
+| `then_async` | Await a future on the current stage worker with cancellation checks. |
+
+Stage names identify fields in the record. They must be unique in a chart
+and use ASCII letters, digits, hyphens or underscores. `runs` is reserved
+for fork results. The typed chart accepts closures that borrow local data.
+When `Options::recording` is false, the typed chart skips serialization
+and the projection callback. Use `Execution::output` for the result.
+
+## Work with named state and durable pauses
+
+Use `Flow` when stages need several named inputs, changes to shared state,
+a dynamic set of branches, streaming or checkpoints. It uses the same runtime
+for stage IDs, limits, record storage and replay. Declare a `Key<T>` for each
+field you want the compiler to check.
+
+```rust
+use footprint_rs::{Checkpoint, Flow, Key, Options, Outcome, Result};
+use serde_json::json;
+
+fn main() -> Result<()> {
+    const TOTAL: Key<u64> = Key::new("total");
+    const APPROVED: Key<bool> = Key::new("approved");
+
+    let chart = Flow::new()
+        .stage("quote", |s| s.put(TOTAL, 120))
+        .pausable(
+            "approval",
+            |s| Ok(Some(json!({"amount": s.value(TOTAL)?}))),
+            |s, answer| s.put(APPROVED, answer == true),
+        );
+
+    let Outcome::Paused(checkpoint) = chart.start(Options::default())? else {
+        unreachable!()
+    };
+    let saved = checkpoint.save()?;
+    let run = chart.resume(Checkpoint::load(&saved)?, json!(true), Options::default())?
+        .complete()?;
+    assert!(run.value(APPROVED)?);
+    Ok(())
+}
+```
+
+- `Scope::value`, `put`, `edit` and `remove` work with typed keys. Dotted reads
+  can traverse objects and arrays. Writes use a root key. The lower-level
+  `set`, `merge`, `append` and `delete` produce distinct write verbs.
+- `Options::with_resource` shares native resources by concrete type. The
+  [typed scope example](examples/typed.rs) borrows the same allocation in two
+  branches. Resources stay outside records and checkpoints. Supply them again
+  after a restart and keep a stable ID when the bytes must remain retrievable.
+- `pausable` separates the initial work from the resume handler.
+  `Scope::interrupt(...)?` re-enters the waiting stage from the beginning.
+  On re-entry, the waiting question gets the new answer. Earlier questions
+  can retrieve their own answers until the new answer is taken. The next
+  question then pauses. Use a stable string `id` in the question object when
+  prompts repeat or change. A named prompt cannot take another prompt's answer.
+  A fork or selector offers waiting branches in declaration order.
+  Keep the work preceding an interrupt idempotent.
+- `fork` and `select` propagate a branch error by default. All started workers
+  finish before the caller regains control. To continue after an ordinary
+  sibling error, choose `FailurePolicy::BestEffort` explicitly. This can
+  retain partial writes from the failing sibling. Fail-fast also retains
+  admitted workers’ writes in the failure snapshot and suppresses the join.
+- `flow.executor(options)` retains the latest failure or pause and a typed
+  event journal. Use `WorkerObserver::drain` to wait for queued observations.
+
+## Choose execution and recording settings
+
+`Options::default()` counts stage visits and records deltas with read prefixes.
+`Options::reference_defaults()` counts backward edges, qualifies branch keys
+with their child path, keeps full read/write observations and commit values,
+disables per-write read attribution and uses best effort for forks. A plain
+sink propagates errors. For the JS default reporting policy wrap it with
+`Delivery::new(sink, OnError::Report, Flush::Auto, 0)` and inspect its stats.
+
+A `Mapping` can use field pairs or host callbacks. Field pairs are
+`(destination, source)`. Arrays concatenate by default. Select
+`ArrayMerge::Replace` for top-level replacement. A direct list field of a mapped
+object always appends. A deeper list replaces the old list. An object one
+level below the returned object gets a shallow merge. `Mapping::settled()`
+requires a recorded parent change before continuation. `dynamic_subflow`
+resolves a native child graph at runtime. A branch can call `Scope::mount`
+to run a child synchronously. Use a sequential mount for a pausable child.
+`parallel_for_each` caps admitted items. `Options::max_concurrency` bounds
+workers per fan-out. Nested fan-outs have their own worker sets.
+
+Rust checkpoint version 2 stores question and answer pairs. A version 1
+checkpoint is accepted only if it has no earlier positional answers.
+Set `Options::revision` to your application’s implementation version and
+change it when callback behavior changes. Restore checkpoints with the same
+input, policies and limits. Provide resources, environment, observers and
+deadlines again. A checksum catches accidental changes. Use trusted storage
+and enforce exclusive ownership when moving a checkpoint between processes.
+`ChildSession` checks the implementation name, occurrence and wait revision.
+The host must atomically claim a saved wait if multiple processes could resume it.
+
+Use a stable per-operation key with `reconciled_call`. A confirmed absence
+permits a retry. A completed or uncertain send blocks another send with that
+key, including after a saved restart. Save the receipt before pausing, or put
+the action in a separate stage. The provider remains responsible for durable
+idempotency across independent runs. Deadlines are cooperative. Poll
+`Context::check` during long CPU work and configure timeouts on blocking I/O.
+
+## Inspect a run
+
+For a single run, `Witness::controls("inc#5")` returns the decision, selector
+or loop edges that led directly to that occurrence. The same query works on
+a deserialized witness. Check `quality()` before interpreting an empty result.
+Use `writer_at` with an event sequence cutoff for declared or skipped writes.
+
+Use `record.after(n)` for state after the first n commits, `last_writer` for
+the latest exact path, and `explain` for a conservative history of related
+writes. A stage's recorded reads include the keys it read before a write.
+They can include incidental reads and omit values captured by closures.
+Use the journal for branch decisions and skipped writer declarations.
+
+Serialize `run.record` for Foottrace and `run.children[id].record` for each
+child. The surrounding Rust envelopes and checkpoints are application data.
+Live state, raw stream tokens, application outputs, and saved checkpoints can
+contain private values. Mask sensitive fields before a run and review any
+export. Only resume trusted checkpoints with the same chart, inputs and
+resources.
+
+Use `Executor::inspect` or `Run::recorded_snapshot` for recorded views.
+`Run::snapshot` includes live application state. Mask selectors can be exact
+keys, dotted suffixes or segment globs such as `profile.*.phone`. Explicit
+field mappings propagate marks. Host callbacks must label new sensitive values
+and avoid embedding them in free text. `Witness::quality` reports missing
+or reduced evidence. `Window` bounds retained events, and `WorkerObserver`
+can block, sample or discard the oldest queued event. Check its statistics
+and call `drain_timeout` before treating a snapshot as final.
+
+`StoredRecord::read` reads JSON Lines with explicit file and entry byte limits.
+Inspect `unread`, each log’s `gaps` and `complete()` before serving results.
+`StoredRecord::published` requires all logs to be complete. For a trusted
+JS full-mode log, `from_js_full` interprets a missing set payload as a deleted
+value. The Rust writer always emits an explicit delete.
+
+## Build and verify
+
+Use a recent stable Rust toolchain supporting edition 2024. This revision was
+tested with Rust 1.100.1. Keep `footprint-spec` as a sibling or set
+`FOOTPRINT_SPEC` to its absolute path. All nine shared fixtures stay there.
+
+```sh
+cargo test --locked
+cargo test --locked --release
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo bench --locked --bench recording
+```
+
+The live comparisons also need Node.js 22 or later and npm.
+
+```sh
+npm --prefix "${FOOTPRINT_SPEC:-../footprint-spec}/runners/typescript" ci --ignore-scripts
+npm --prefix "${FOOTPRINT_SPEC:-../footprint-spec}/runners/typescript" test
+cargo fetch --locked
+node scripts/check.mjs
+node scripts/stress.mjs
+```
+
+See [coverage and limits](PARITY.md) for the tested behaviors and benchmark.
+The [original nine-case trial](RESULTS.md) covers the earlier 0.1 version.
