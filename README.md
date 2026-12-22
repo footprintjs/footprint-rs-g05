@@ -2,7 +2,7 @@
 
 Private verification snapshot. Only the selected tracked crate, test inputs, and runner sources are included. The live development repositories stay local.
 
-Rust source 2e65dc7cc18dde33e643beb2c80a57e3f78e988c
+Rust source e05068012ba1cee244c06fce40d9cfb00a044ca1
 
 Shared cases 3bdd9a26b8f3181466c3745d4dff04ef22e91fea
 
