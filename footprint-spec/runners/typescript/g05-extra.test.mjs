@@ -21,7 +21,7 @@ const root=resolve(file('../../'));
 const rust=resolve(root,'../footprint-rs');
 const output=resolve(process.env.G05_EVIDENCE,'phase-x.json');
 const report={snapshot:process.env.GITHUB_SHA,rust:process.env.G05_RUST,host:process.env.G05_HOST,
-  writer:'8e1225c52e56d9a674ae25055d12ee4d8133bda7',spec:'1986a3f06fe1f6bb022a8b645687ddd42f47fe62',
+  writer:'8e1225c52e56d9a674ae25055d12ee4d8133bda7',spec:'3424c057fe9ebc5875c73285d7c65977aabdbdfb',
   jsModule:'a10ee67af861d1ef788d2b6ca10ceee43612abd7fefdd1b218a99ab913b76284',
   rows:[],builds:{},diagnostics:{},status:'incomplete'};
 function save(){writeFileSync(output,JSON.stringify(report,null,2)+'\n');}
