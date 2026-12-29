@@ -21,7 +21,7 @@ const root=resolve(file('../../'));
 const rust=resolve(root,'../footprint-rs');
 const output=resolve(process.env.G05_EVIDENCE,'phase-x.json');
 const report={snapshot:process.env.GITHUB_SHA,rust:process.env.G05_RUST,host:process.env.G05_HOST,
-  writer:'4ece048abf5676c449bbfbacc41c81ec0602a89b',spec:'4f6fe84b09574459ac0663039d5722a0d3701e78',
+  writer:'3ec5708281329ce126dd4c4497ce818aad58fd1f',spec:'080f06d9df1ab1079e7bc5d3f29f9d4d934234f6',
   rows:[],status:'incomplete'};
 function save(){writeFileSync(output,JSON.stringify(report,null,2)+'\n');}
 test('Rust fork, cancellation, resume and refusal with two readers',async()=>{
@@ -29,7 +29,7 @@ test('Rust fork, cancellation, resume and refusal with two readers',async()=>{
   mkdirSync(extra,{recursive:true});
   const raw=readFileSync(file('failure-history/cases.json'),'utf8');
   const cases=parse(raw);
-  assert.equal(sha(raw),'47516127e88828e20b59fed010548860322dca9db879800e61831dd1b1ab8960');
+  assert.equal(sha(raw),'d451d7ed674d24f495f0a5755a714764eff565a5b88914dad85ce87c856505d5');
   const data=load(root,cases.base);
   report.manifest=data.digest;
   report.cases=sha(raw);
