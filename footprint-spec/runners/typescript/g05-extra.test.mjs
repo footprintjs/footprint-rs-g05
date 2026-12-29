@@ -1,4 +1,4 @@
-// Additional private G05 job. The original suite still uses the unmodified npm package.
+// Additional Rust checks for this test snapshot. The base matrix tests the installed JS pin separately.
 import './failure-history/controls.test.mjs';
 import './failure-history/identity.test.mjs';
 import './failure-history/integrity.test.mjs';
@@ -21,11 +21,10 @@ const root=resolve(file('../../'));
 const rust=resolve(root,'../footprint-rs');
 const output=resolve(process.env.G05_EVIDENCE,'phase-x.json');
 const report={snapshot:process.env.GITHUB_SHA,rust:process.env.G05_RUST,host:process.env.G05_HOST,
-  writer:'8e1225c52e56d9a674ae25055d12ee4d8133bda7',spec:'3424c057fe9ebc5875c73285d7c65977aabdbdfb',
-  jsModule:'a10ee67af861d1ef788d2b6ca10ceee43612abd7fefdd1b218a99ab913b76284',
-  rows:[],builds:{},diagnostics:{},status:'incomplete'};
+  writer:'4ece048abf5676c449bbfbacc41c81ec0602a89b',spec:'4f6fe84b09574459ac0663039d5722a0d3701e78',
+  rows:[],status:'incomplete'};
 function save(){writeFileSync(output,JSON.stringify(report,null,2)+'\n');}
-test('G05 portable contract and separate concurrent read observation',async()=>{
+test('Rust fork, cancellation, resume and refusal with two readers',async()=>{
   const extra=resolve(rust,'target','g05-probes');
   mkdirSync(extra,{recursive:true});
   const raw=readFileSync(file('failure-history/cases.json'),'utf8');
@@ -34,17 +33,6 @@ test('G05 portable contract and separate concurrent read observation',async()=>{
   const data=load(root,cases.base);
   report.manifest=data.digest;
   report.cases=sha(raw);
-  const node=process.execPath;
-  const local=['--import',new URL('./g05-local.mjs',import.meta.url).href];
-  for (const [version,opts] of [['published',[]],['local',local]]) {
-    const script=`import {javascriptIdentity} from '${new URL('./failure-history/identity.mjs',import.meta.url).href}';
-      console.log(JSON.stringify(await javascriptIdentity()));`;
-    report.builds[version]=JSON.parse(execFileSync(node,[...opts,'--input-type=module','-e',script],{encoding:'utf8'}));
-    const raw=execFileSync(node,[...opts,file('read-window.mjs')],{encoding:'utf8',timeout:20000});
-    report.diagnostics[version]=raw.trim().split(/\r?\n/).map(x=>JSON.parse(x));
-    save();
-  }
-  assert.notEqual(report.builds.published.sha256,report.builds.local.sha256);
   const native=rustTools(rust,extra);
   const probe=join(extra,process.platform==='win32'?'xprobe.exe':'xprobe');
   const artifacts=execFileSync('cargo',['build','--locked','--offline','--example','chart','--example','scenario','--message-format=json'],{cwd:rust,encoding:'utf8'}).trim().split('\n').map(s=>JSON.parse(s));
@@ -55,10 +43,7 @@ test('G05 portable contract and separate concurrent read observation',async()=>{
   };
   execFileSync('rustc',['--edition=2024','-Dwarnings',file('failure-history/probe.rs'),...dependencyArgs(artifacts),...extern('footprint_rs'),...extern('serde_json'),'-o',probe],{cwd:rust,stdio:'inherit'});
   report.probe={source:sha(readFileSync(file('failure-history/probe.rs'))),executable:sha(readFileSync(probe))};
-  const js=file('failure-history/javascript.mjs');
   const targets={
-    published:{command:[node,js],restored:'since-restore'},
-    local:{command:[node,...local,js],restored:'since-restore'},
     rust:{command:[probe],restored:'full'}
   };
   function replay(run){
@@ -89,18 +74,8 @@ test('G05 portable contract and separate concurrent read observation',async()=>{
     report.rows.push(row);
     save();
   }
-  assert.equal(report.rows.length,39);
-  assert.deepEqual(report.rows.filter(r=>r.status!=='pass').map(r=>[r.engine,r.id]),[['published','refusal']]);
-  assert.match(report.rows.find(r=>r.status==='fail').reason,/refused draft in immediate snapshot/);
-  // A missing read-window stamp is a separate review finding, outside the 13 shared cases.
-  const [plain,draft]=report.diagnostics.local;
-  report.readWindow=(plain.beganAt===plain.other && draft.beganAt===draft.other)?'preserved':'difference';
-  assert.equal(report.readWindow,'preserved');
-  for(const entry of report.diagnostics.local){
-    assert.equal(entry.beganAt,entry.other);
-    assert.equal(entry.sawUntil,entry.twice?entry.refuser:null);
-    assert.deepEqual(entry.state,{n:1,runs:{a:{x:1}}});
-  }
-  report.status='compared';
+  assert.equal(report.rows.length,13);
+  assert.deepEqual(report.rows.filter(r=>r.status!=='pass'),[]);
+  report.status='passed';
   save();
 });

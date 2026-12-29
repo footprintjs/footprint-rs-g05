@@ -1,3 +1,4 @@
+import {checkFork,checkJoin,checkSeed,checkSet} from '../write-evidence.mjs';
 import assert from 'node:assert/strict';
 import {chainHistory,siblingAtPause} from './branches.mjs';
 import {scopes} from '../scopes.mjs';
@@ -7,16 +8,12 @@ export function policy(request, settings) {
   assert.ok(['fail-fast','best-effort'].includes(value),'unknown failure policy');
   return value;
 }
-const stages = (run,name) => run.record.commitLog.filter(e=>e.runtimeStageId.split('#')[0]===name);
-const writes = (run,path) => run.record.commitLog.flatMap(e=>e.trace??[]).filter(t=>t.path===path);
 
 export function failure(run, {kind,expect}) {
   assert.equal(run.terminal,expect.terminal,'outcome');
   assert.equal(run.state.n,1,'seed state');
   assert.equal(run.state.runs?.a?.partial,1,'missing pre-error write');
-  const partial=run.record.commitLog.flatMap(e=>(e.trace??[])
-    .filter(t=>t.path==='runs\u001fa\u001fpartial').map(()=>e.runtimeStageId.split('#')[0]));
-  assert.deepEqual(partial,['a'],'pre-error write must belong to branch a');
+  checkFork(run,kind==='resumed');
   const sibling = run.state.runs.b;
   if (kind==='late') {
     assert.equal(run.attempted,true,'late writer actually ran');
@@ -51,7 +48,7 @@ export function outcome(row, fixture, calls) {
   assert.equal(row.terminal,expect.terminal);
   assert.equal(calls.seed,1,'seed visits');
   assert.equal(calls.join,expect.joins,'join calls');
-  assert.equal(stages(row,'join').length,expect.joins,'join record');
+  checkJoin(row,expect.joins);
   const expectedFollowup=expect.followup??0;
   assert.equal(calls.followup??0,expectedFollowup,'follow-up calls');
   const visits=Object.values(scopes(row)).flatMap(scope=>scope.record.commitLog)
@@ -62,7 +59,11 @@ export function outcome(row, fixture, calls) {
     assert.equal(calls.answered,2,'answers');
     assert.equal(calls.refused,fixture.steps.filter(s=>s.refused).length,'refusals');
     assert.deepEqual(row.state,{n:1,first:false,second:null,joined:true});
-    assert.equal(writes(row,'discard').length,0,'refused edit entered history');
+    const {commitLog,initialState}=row.record;
+    const first=checkSet(commitLog,'first','first',Object.hasOwn(initialState,'first') ? undefined : false);
+    const second=checkSet(commitLog,'second','second',null);
+    assert.ok(first<second,'second answer before first');
+    checkSet(commitLog,'first','discard',undefined);
     assert.equal(calls.failed,0);
     assert.equal(calls.sibling,0);
   } else {
@@ -83,13 +84,9 @@ export function history(row, boundary, planned) {
   assert.ok(full || row.coverage==='since-restore','unverified coverage');
   assert.equal(row.coverage,boundary ? planned : 'full','history declaration');
   assert.deepEqual(row.record.initialState,full ? {} : boundary.state,'restore base');
-  const seeds = stages(row,'seed');
-  assert.equal(seeds.length,full?1:0,'seed count in history');
-  if (full) {
-    assert.equal(row.record.commitLog[0],seeds[0],'seed order');
-    if (boundary) assert.deepEqual(row.record.commitLog.slice(0,boundary.record.commitLog.length),
-      boundary.record.commitLog,'lost prefix');
-  }
+  checkSeed(row.record.commitLog,full);
+  if (full && boundary) assert.deepEqual(row.record.commitLog.slice(0,boundary.record.commitLog.length),
+    boundary.record.commitLog,'lost prefix');
 }
 
 export function pause(row,fixture,index,calls,refused=0) {
@@ -99,7 +96,7 @@ export function pause(row,fixture,index,calls,refused=0) {
   assert.equal(calls.join,0);
   assert.equal(calls.answered,index);
   assert.equal(calls.failed,0);
-  assert.ok(!stages(row,'join').length);
+  checkJoin(row,0);
   assert.equal(calls.refused,refused,'pause refusals');
   assert.equal(calls.followup??0,0,'pause follow-up');
   if(fixture.kind==='resumed') {
@@ -107,6 +104,8 @@ export function pause(row,fixture,index,calls,refused=0) {
     assert.equal(calls.sibling,1);
     assert.deepEqual(row.state,{n:1,runs:{b:{ok:true}}});
   } else {
+    checkSet(row.record.commitLog,'first','first',index===0 ? undefined : false);
+    checkSet(row.record.commitLog,'second','second',undefined);
     assert.equal(calls.sibling,0,'unexpected sibling');
     assert.deepEqual(row.state,index===0?{n:1}:{n:1,first:false});
   }
@@ -133,11 +132,13 @@ export function validateChain(chain) {
 // observations. Do not manufacture a snapshot from a private wait.
 export function checkRefusals(result,fixture) {
   assert.equal(result.refusals.length,(fixture.steps??[]).filter(s=>s.refused).length);
-  for (const {visible,unchangedWait,before} of result.refusals) {
+  for (const {visible,unchangedWait,before,points} of result.refusals) {
     assert.equal(unchangedWait,true);
     if(visible.record){
       assert.deepEqual(visible.state,before,'refused draft in immediate snapshot');
-      assert.equal(writes(visible,'discard').length,0,'refused draft in history');
+      checkJoin(visible,0);
+      for(const state of points?.root??[])assert.ok(!Object.hasOwn(state,'discard'),'refused draft in replay');
+      checkSet(visible.record.commitLog,'first','discard',undefined);
     }
   }
 }
