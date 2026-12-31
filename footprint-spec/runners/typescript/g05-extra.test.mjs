@@ -1,5 +1,6 @@
 // Additional Rust checks for this test snapshot. The base matrix tests the installed JS pin separately.
 import './failure-history/controls.test.mjs';
+import './failure-history/layout.test.mjs';
 import './failure-history/identity.test.mjs';
 import './failure-history/integrity.test.mjs';
 import {test} from 'node:test';
@@ -21,7 +22,7 @@ const root=resolve(file('../../'));
 const rust=resolve(root,'../footprint-rs');
 const output=resolve(process.env.G05_EVIDENCE,'phase-x.json');
 const report={snapshot:process.env.GITHUB_SHA,rust:process.env.G05_RUST,host:process.env.G05_HOST,
-  writer:'3ec5708281329ce126dd4c4497ce818aad58fd1f',spec:'080f06d9df1ab1079e7bc5d3f29f9d4d934234f6',
+  writer:'0d33af756f36e82509648a41af0bdf39addca437',spec:'6a7ef88a5f896fe0bdb3e8bebb50b8199468d817',
   rows:[],status:'incomplete'};
 function save(){writeFileSync(output,JSON.stringify(report,null,2)+'\n');}
 test('Rust fork, cancellation, resume and refusal with two readers',async()=>{
@@ -78,4 +79,19 @@ test('Rust fork, cancellation, resume and refusal with two readers',async()=>{
   assert.deepEqual(report.rows.filter(r=>r.status!=='pass'),[]);
   report.status='passed';
   save();
+});
+
+test('array merge across JS and Rust with both readers',()=>{
+  const out=resolve(rust,'target','g05-probes','array-merge');
+  mkdirSync(resolve(out,'..'),{recursive:true});
+  execFileSync(process.execPath,[file('array-merge/run.mjs'),rust,out],{stdio:'inherit'});
+  const results=JSON.parse(readFileSync(join(out,'report.json'),'utf8'));
+  assert.equal(results.passed,true);
+  assert.equal(results.revision,process.env.GITHUB_SHA);
+  assert.equal(results.engines.rust,process.env.GITHUB_SHA);
+  assert.equal(results.engines.javascript.version,'17.0.1');
+  assert.equal(results.engines.foottrace,'4.6.3');
+  assert.equal(results.results.length,88);
+  assert.ok(results.results.every(r=>r.status==='pass'));
+  writeFileSync(resolve(process.env.G05_EVIDENCE,'array-merge.json'),JSON.stringify(results,null,2)+'\n');
 });
