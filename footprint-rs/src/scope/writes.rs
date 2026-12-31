@@ -20,6 +20,7 @@ impl Scope<'_> {
     pub fn merge(&mut self, key: &str, patch: Value) -> Result<()> {
         let mut value = self.lookup(key).cloned().unwrap_or(Value::Null);
         merge_fields(&mut value, &patch);
+        self.guard_merge(key, self.lookup(key), &patch, &value, false);
         self.write(key, Verb::Merge, Some(value), Some(patch))
     }
 
@@ -30,6 +31,7 @@ impl Scope<'_> {
             .ok_or_else(|| Error(format!("{key} is not an array")))?;
         let mut values = Vec::with_capacity(old.len() + tail.len());
         values.extend_from_slice(old);
+        self.guard_append(key, values.len(), &tail);
         values.extend_from_slice(&tail);
         self.write(
             key,
