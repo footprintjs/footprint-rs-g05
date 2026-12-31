@@ -22,7 +22,7 @@ const root=resolve(file('../../'));
 const rust=resolve(root,'../footprint-rs');
 const output=resolve(process.env.G05_EVIDENCE,'phase-x.json');
 const report={snapshot:process.env.GITHUB_SHA,rust:process.env.G05_RUST,host:process.env.G05_HOST,
-  writer:'31dc4f44b7113ab3c2062560b1ff086c03ae93aa',spec:'6a7ef88a5f896fe0bdb3e8bebb50b8199468d817',
+  writer:'73ab5f89dc58a53b5b3fcf9221179e042e7109f5',spec:'6a7ef88a5f896fe0bdb3e8bebb50b8199468d817',
   rows:[],status:'incomplete'};
 function save(){writeFileSync(output,JSON.stringify(report,null,2)+'\n');}
 test('Rust fork, cancellation, resume and refusal with two readers',async()=>{
